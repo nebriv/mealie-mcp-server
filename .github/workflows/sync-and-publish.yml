@@ -1,0 +1,78 @@
+name: Sync upstream and publish image
+
+# Merges the original project into this fork, tests the result, then publishes
+# the image. Any failure (merge conflict, audit, lint, test, push) stops before
+# the image is published, and GitHub notifies the owner of the failed run.
+
+on:
+  schedule:
+    - cron: "17 9 * * 1" # Mondays, 09:17 UTC
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: sync-and-publish
+
+jobs:
+  sync-and-publish:
+    # Stays inert if this file ever reaches the original project.
+    if: github.repository != 'rldiao/mealie-mcp-server'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge upstream
+        if: github.event_name != 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags https://github.com/rldiao/mealie-mcp-server.git main
+          git merge --no-edit FETCH_HEAD
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - run: uv sync --locked --extra dev
+      - name: Audit locked dependencies
+        run: |
+          uv export --locked --all-extras --no-emit-project --output-file "$RUNNER_TEMP/requirements-audit.txt"
+          uvx --from 'pip-audit==2.10.1' pip-audit --requirement "$RUNNER_TEMP/requirements-audit.txt"
+      - run: uv run ruff check src tests
+      - run: uv run pytest -q
+
+      # Pushes made with the built-in token do not start another workflow run.
+      # They are refused when upstream changed a workflow file; in that case
+      # use "Sync fork" on the repository page, which starts a run by itself.
+      - name: Save the merge
+        if: github.event_name != 'push'
+        run: git push origin HEAD:main
+
+      - name: Name the image
+        id: image
+        run: |
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.image.outputs.name }}:latest
+            ${{ steps.image.outputs.name }}:sha-${{ steps.image.outputs.sha }}
