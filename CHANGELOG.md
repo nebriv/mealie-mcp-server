@@ -28,6 +28,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `upload_recipe_image_file` and `upload_recipe_asset_file` accept base64 content
+  through `image_base64` and `asset_base64`, so clients on another machine can upload
+  files. The path arguments still work and are now optional; pass exactly one source.
 - Instruction steps accept `durationSeconds`, Mealie's per-step timer (added in
   Mealie 3.30). `create_recipe` and `update_recipe` forward it, and recipe reads
   include it. Previously a step timer was dropped whenever `update_recipe`

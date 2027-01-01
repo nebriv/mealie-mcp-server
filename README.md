@@ -205,8 +205,9 @@ See [Usage Examples](USAGE_EXAMPLES.md) for detailed workflows and troubleshooti
 - `duplicate_recipe` - Clone a recipe
 - `mark_recipe_last_made` - Update last made timestamp
 - `set_recipe_image_from_url` - Set image from URL
-- `upload_recipe_image_file` - Upload image file
-- `upload_recipe_asset_file` - Upload document/asset
+- `upload_recipe_image_file` - Upload an image from a server path or base64 content
+- `upload_recipe_asset_file` - Upload a document/asset from a server path or base64
+  content
 - `update_recipe_categories_and_tags` - Replace or clear categories, tags, or both using IDs
 - `delete_recipe` - Delete recipe
 
@@ -472,6 +473,19 @@ parse_ingredients(ingredients=["1/4 cup chopped onion", "2 large eggs"])
 A `null` unit or food means your instance has no matching entry; create one
 with `create_food` / `create_unit`, or leave the text in the note. Pass
 `verbose=True` for Mealie's full response including per-field confidences.
+
+### Uploading Files from a Remote Client
+
+`image_path` and `asset_path` are opened on the machine running the MCP server
+(inside its container when applicable). A client on another machine must send the
+content instead:
+
+```python
+upload_recipe_image_file(slug="...", image_base64="...", extension="jpg")
+```
+
+The encoded file travels in the tool call, so resize photos first. For large files,
+use `set_recipe_image_from_url` with a URL that Mealie can reach.
 
 ### Uploaded Assets and Nutrition Can Be Stored but Hidden
 
