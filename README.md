@@ -203,7 +203,7 @@ See [Usage Examples](USAGE_EXAMPLES.md) for detailed workflows and troubleshooti
   settings, and notes; omitted fields are preserved, and empty lists clear content
 - `add_recipe_note` - Append one note to a recipe, keeping its existing notes
 - `duplicate_recipe` - Clone a recipe
-- `mark_recipe_last_made` - Update last made timestamp
+- `mark_recipe_last_made` - Mark a recipe as made now, or on a past date with `made_on`
 - `set_recipe_image_from_url` - Set image from URL
 - `upload_recipe_image_file` - Upload an image from a server path or base64 content
 - `upload_recipe_asset_file` - Upload a document/asset from a server path or base64

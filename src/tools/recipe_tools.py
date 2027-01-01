@@ -7,6 +7,7 @@ import re
 import uuid
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Dict, List, Optional, Union
 
 from mcp.server.fastmcp import FastMCP
@@ -59,6 +60,41 @@ def _read_upload(
     if not data:
         raise ValueError(f"{label} content is empty")
     return data, f"{kind}.{extension.strip().lstrip('.').lower()}"
+
+
+def _last_made_timestamp(made_on: str) -> str:
+    """Convert a date or an ISO 8601 timestamp with an offset to a UTC timestamp.
+
+    Mealie shows the stored instant as a date in the viewer's time zone, which this
+    server does not know. Noon UTC falls on the intended date from UTC-12 to UTC+11.
+    """
+    now = datetime.now(UTC)
+    value = made_on.strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        try:
+            day = date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("made_on is not a valid date") from None
+        # The caller's today can be ahead of the UTC date, by at most 14 hours.
+        if day > (now + timedelta(hours=14)).date():
+            raise ValueError("made_on cannot be in the future")
+        made_at = min(datetime.combine(day, time(12), UTC), now)
+    else:
+        try:
+            made_at = datetime.fromisoformat(value)
+        except ValueError:
+            raise ValueError(
+                "made_on must be a YYYY-MM-DD date or an ISO 8601 timestamp"
+            ) from None
+        if made_at.tzinfo is None:
+            raise ValueError("made_on timestamps must include a UTC offset")
+        if made_at > now:
+            raise ValueError("made_on cannot be in the future")
+    try:
+        made_at = made_at.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("made_on is out of range") from None
+    return made_at.isoformat().replace("+00:00", "Z")
 
 
 def _build_ingredient(
@@ -623,17 +659,25 @@ def register_recipe_tools(mcp: FastMCP, mealie: MealieFetcher) -> None:
             return mealie.duplicate_recipe(slug, name)
 
     @mcp.tool()
-    def mark_recipe_last_made(slug: str) -> Dict[str, Any]:
-        """Mark a recipe as having been made today (updates last made timestamp).
+    def mark_recipe_last_made(
+        slug: str, made_on: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Mark a recipe as made now or on a past date (updates last made timestamp).
+
+        Replaces the stored value, even when the new date is earlier.
 
         Args:
             slug: The unique text identifier for the recipe.
+            made_on: When the recipe was made, as a YYYY-MM-DD date in the user's
+                time zone (preferred) or an ISO 8601 timestamp with a UTC offset.
+                Uses the current time when omitted. Cannot be in the future.
 
         Returns:
             Dict[str, Any]: The updated recipe details.
         """
         with tool_error_boundary("Error updating recipe last made"):
-            return mealie.update_recipe_last_made(slug)
+            timestamp = None if made_on is None else _last_made_timestamp(made_on)
+            return mealie.update_recipe_last_made(slug, timestamp)
 
     @mcp.tool()
     def set_recipe_image_from_url(slug: str, image_url: str) -> Dict[str, Any]:

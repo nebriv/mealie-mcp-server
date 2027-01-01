@@ -154,6 +154,7 @@ unless you make them available there.
 
 ```text
 "Mark the chicken parmesan recipe as made today"
+"Mark the margherita pizza recipe as made on December 31"
 "Delete the test recipe I just created"
 ```
 

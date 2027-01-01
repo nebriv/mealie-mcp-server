@@ -1051,3 +1051,78 @@ async def test_add_recipe_note_surfaces_write_failure(invoke, fetcher, monkeypat
     monkeypatch.setattr(fetcher, "patch_recipe", reject)
     with pytest.raises(ToolError, match="HTTP 422"):
         await invoke("add_recipe_note", slug="test-recipe", text="x")
+
+
+class _FrozenDatetime(datetime):
+    current = datetime(2027, 1, 1, 2, 0, tzinfo=UTC)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.current.astimezone(tz)
+
+
+@pytest.mark.parametrize(
+    "made_on, expected",
+    [
+        ("2026-12-31", "2026-12-31T12:00:00Z"),
+        (" 2024-02-29 ", "2024-02-29T12:00:00Z"),
+        # Noon today is still ahead, so the current time is used instead.
+        ("2027-01-01", "2027-01-01T02:00:00Z"),
+        ("2026-12-31T19:30:00-05:00", "2027-01-01T00:30:00Z"),
+        ("2026-12-31T23:59:59Z", "2026-12-31T23:59:59Z"),
+    ],
+)
+async def test_mark_recipe_last_made_accepts_past_dates(
+    invoke, fetcher, monkeypatch, made_on, expected
+):
+    monkeypatch.setattr("tools.recipe_tools.datetime", _FrozenDatetime)
+    fetcher.responses["PATCH", "/api/recipes/test-recipe/last-made"] = {}
+
+    await invoke("mark_recipe_last_made", slug="test-recipe", made_on=made_on)
+
+    req = fetcher.last("PATCH", "/api/recipes/test-recipe/last-made")
+    assert req["json"] == {"timestamp": expected}
+
+
+async def test_mark_recipe_last_made_accepts_today_ahead_of_utc(
+    invoke, fetcher, monkeypatch
+):
+    class Evening(_FrozenDatetime):
+        current = datetime(2027, 1, 1, 22, 0, tzinfo=UTC)
+
+    monkeypatch.setattr("tools.recipe_tools.datetime", Evening)
+    fetcher.responses["PATCH", "/api/recipes/test-recipe/last-made"] = {}
+
+    await invoke("mark_recipe_last_made", slug="test-recipe", made_on="2027-01-02")
+
+    req = fetcher.last("PATCH", "/last-made")
+    assert req["json"] == {"timestamp": "2027-01-01T22:00:00Z"}
+
+
+async def test_mark_recipe_last_made_defaults_to_now(invoke, fetcher):
+    fetcher.responses["PATCH", "/api/recipes/test-recipe/last-made"] = {}
+    before = datetime.now(UTC)
+    await invoke("mark_recipe_last_made", slug="test-recipe")
+    stamp = fetcher.last("PATCH", "/last-made")["json"]["timestamp"]
+    assert before <= datetime.fromisoformat(stamp) <= datetime.now(UTC)
+
+
+@pytest.mark.parametrize(
+    "made_on, message",
+    [
+        ("", "YYYY-MM-DD"),
+        ("yesterday", "YYYY-MM-DD"),
+        ("2026-02-30", "not a valid date"),
+        ("2026-12-31T19:30:00", "UTC offset"),
+        ("2027-01-02", "future"),
+        ("2027-01-01T03:00:00Z", "future"),
+        ("0001-01-01T00:00:00+05:00", "out of range"),
+    ],
+)
+async def test_mark_recipe_last_made_rejects_invalid_dates(
+    invoke, fetcher, monkeypatch, made_on, message
+):
+    monkeypatch.setattr("tools.recipe_tools.datetime", _FrozenDatetime)
+    with pytest.raises(ToolError, match=message):
+        await invoke("mark_recipe_last_made", slug="test-recipe", made_on=made_on)
+    assert fetcher.last("PATCH", "/last-made") is None
