@@ -1,5 +1,8 @@
+import base64
+import binascii
 import json
 import math
+import os
 import re
 import uuid
 from contextlib import contextmanager
@@ -23,6 +26,39 @@ from models.recipe import (
     RecipeSettingsInput,
 )
 from tools.errors import tool_error_boundary
+
+
+def _read_upload(
+    kind: str, path: Optional[str], encoded: Optional[str], extension: Optional[str]
+) -> tuple[bytes, str]:
+    """Return upload bytes and a file name from a server path or base64 content.
+
+    Error messages must not include the path or the content.
+    """
+    label = kind.capitalize()
+    if (path is None) == (encoded is None):
+        raise ValueError(f"Provide exactly one of {kind}_path or {kind}_base64")
+
+    if path is not None:
+        if not os.path.exists(path):
+            raise ValueError(
+                f"{label} file not found on the MCP server; if the file is on the "
+                f"client, send its content as {kind}_base64"
+            )
+        with open(path, "rb") as f:
+            return f.read(), os.path.basename(path)
+
+    if not extension or not extension.strip().strip("."):
+        raise ValueError(f"extension is required with {kind}_base64")
+    # Line wrapping is common in encoder output; anything else must be valid.
+    compact = "".join(encoded.split())
+    try:
+        data = base64.b64decode(compact, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError(f"{kind}_base64 is not valid base64") from None
+    if not data:
+        raise ValueError(f"{label} content is empty")
+    return data, f"{kind}.{extension.strip().lstrip('.').lower()}"
 
 
 def _build_ingredient(
@@ -615,62 +651,66 @@ def register_recipe_tools(mcp: FastMCP, mealie: MealieFetcher) -> None:
 
     @mcp.tool()
     def upload_recipe_image_file(
-        slug: str, image_path: str, extension: Optional[str] = None
+        slug: str,
+        image_path: Optional[str] = None,
+        extension: Optional[str] = None,
+        image_base64: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Upload an image file for a recipe.
 
         Attach a photo to an existing recipe; this does not extract recipe text
-        from the image or create a new recipe.
+        from the image or create a new recipe. Provide exactly one of image_path or
+        image_base64. Remote clients must use image_base64, because image_path is
+        read on the MCP server, not on the client. Shrink large photos first, since
+        the whole encoded image is sent in the tool call.
+
         Args:
             slug: The unique text identifier for the recipe.
-            image_path: Local file path to the image to upload.
-            extension: Image extension such as "jpg". Derived from image_path when omitted.
+            image_path: Path to the image on the machine running the MCP server.
+            extension: Image extension such as "jpg". Derived from image_path when
+                omitted; required with image_base64.
+            image_base64: Base64-encoded image content, without a "data:" prefix.
 
         Returns:
             Dict[str, Any]: Confirmation that the image was uploaded.
         """
         with tool_error_boundary("Error uploading recipe image"):
-            import os
-
-            if not os.path.exists(image_path):
-                raise ValueError("Image file not found")
-
-            with open(image_path, "rb") as f:
-                image_data = f.read()
-
-            filename = os.path.basename(image_path)
+            image_data, filename = _read_upload(
+                "image", image_path, image_base64, extension
+            )
             return mealie.upload_recipe_image(slug, image_data, filename, extension)
 
     @mcp.tool()
     def upload_recipe_asset_file(
         slug: str,
-        asset_path: str,
+        asset_path: Optional[str] = None,
         name: Optional[str] = None,
         icon: Optional[str] = None,
         extension: Optional[str] = None,
+        asset_base64: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Upload an asset file (document, PDF, etc.) for a recipe.
 
+        Provide exactly one of asset_path or asset_base64. Remote clients must use
+        asset_base64, because asset_path is read on the MCP server, not on the client.
+
         Args:
             slug: The unique text identifier for the recipe.
-            asset_path: Local file path to the asset to upload.
-            name: Display name for the asset. Derived from the file name when omitted.
+            asset_path: Path to the asset on the machine running the MCP server.
+            name: Display name for the asset. Derived from the file name when omitted;
+                pass it with asset_base64, which has no file name.
             icon: Material Design icon name, for example "mdi-file-pdf-box".
-            extension: Asset extension such as "pdf". Derived from asset_path when omitted.
+            extension: Asset extension such as "pdf". Derived from asset_path when
+                omitted; required with asset_base64.
+            asset_base64: Base64-encoded asset content, without a "data:" prefix.
 
         Returns:
             Dict[str, Any]: Details of the uploaded asset.
         """
         with tool_error_boundary("Error uploading recipe asset"):
-            import os
-
-            if not os.path.exists(asset_path):
-                raise ValueError("Asset file not found")
-
-            with open(asset_path, "rb") as f:
-                asset_data = f.read()
-
-            filename = os.path.basename(asset_path)
+            asset_data, filename = _read_upload(
+                "asset", asset_path, asset_base64, extension
+            )
             return mealie.upload_recipe_asset(
                 slug, asset_data, filename, name=name, icon=icon, extension=extension
             )

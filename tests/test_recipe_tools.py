@@ -1,6 +1,7 @@
 """Tests for the recipe-authoring tools (structured ingredients, full create,
 patch fields, concise output, image and asset uploads)."""
 
+import base64
 import json
 import logging
 import uuid
@@ -475,6 +476,67 @@ async def test_upload_recipe_asset_rejects_missing_file(invoke, fetcher, tmp_pat
             slug="test-recipe",
             asset_path=str(tmp_path / "nope.pdf"),
         )
+    assert fetcher.last("POST", "/assets") is None
+
+
+async def test_upload_recipe_image_accepts_base64(invoke, fetcher):
+    """Remote clients cannot place files on the server, so they send content."""
+    encoded = base64.encodebytes(b"image-bytes" * 20).decode()  # includes newlines
+
+    await invoke(
+        "upload_recipe_image_file",
+        slug="test-recipe",
+        image_base64=encoded,
+        extension=".JPG",
+    )
+
+    req = fetcher.last("PUT", "/api/recipes/test-recipe/image")
+    assert req["data"] == {"extension": "jpg"}
+    assert req["files"]["image"] == ("image.jpg", b"image-bytes" * 20)
+
+
+async def test_upload_recipe_asset_accepts_base64(invoke, fetcher):
+    await invoke(
+        "upload_recipe_asset_file",
+        slug="test-recipe",
+        asset_base64=base64.b64encode(b"asset-bytes").decode(),
+        name="Original scan",
+        extension="pdf",
+    )
+
+    req = fetcher.last("POST", "/api/recipes/test-recipe/assets")
+    assert req["data"] == {
+        "name": "Original scan",
+        "icon": "mdi-file",
+        "extension": "pdf",
+    }
+    assert req["files"]["file"] == ("asset.pdf", b"asset-bytes")
+
+
+@pytest.mark.parametrize("kind", ["image", "asset"])
+@pytest.mark.parametrize(
+    "suffixes, extension, message",
+    [
+        ({}, "jpg", "exactly one"),
+        ({"path": "x.jpg", "base64": "eA=="}, "jpg", "exactly one"),
+        ({"base64": "eA=="}, None, "extension is required"),
+        ({"base64": "eA=="}, ".", "extension is required"),
+        ({"base64": "not base64!"}, "jpg", "not valid base64"),
+        ({"base64": "data:image/jpeg;base64,eA=="}, "jpg", "not valid base64"),
+        ({"base64": ""}, "jpg", "content is empty"),
+        ({"path": "missing-file.jpg"}, None, "not found on the MCP server"),
+    ],
+)
+async def test_upload_rejects_invalid_sources(
+    invoke, fetcher, kind, suffixes, extension, message
+):
+    kwargs = {f"{kind}_{suffix}": value for suffix, value in suffixes.items()}
+    if extension is not None:
+        kwargs["extension"] = extension
+
+    with pytest.raises(ToolError, match=message):
+        await invoke(f"upload_recipe_{kind}_file", slug="test-recipe", **kwargs)
+    assert fetcher.last("PUT", "/image") is None
     assert fetcher.last("POST", "/assets") is None
 
 
