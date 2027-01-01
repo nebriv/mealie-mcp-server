@@ -28,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `mark_recipe_last_made` accepts an optional `made_on` date (`YYYY-MM-DD`) or ISO
+  8601 timestamp with a UTC offset, to record a recipe made on an earlier day.
 - `upload_recipe_image_file` and `upload_recipe_asset_file` accept base64 content
   through `image_base64` and `asset_base64`, so clients on another machine can upload
   files. The path arguments still work and are now optional; pass exactly one source.
